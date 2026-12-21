@@ -165,8 +165,7 @@ const toIso = (v: unknown): string | undefined => {
 export function normalizeForPriorsLookup(modelId: string): string {
     const tail = modelId.includes("/") ? modelId.slice(modelId.lastIndexOf("/") + 1) : modelId;
     return tail
-        .replace(/-(?:[2-8]bit|q[2-8]_[a-z0-9_]+|fp16|bf16|gguf|mlx|text|instruct|it)$/gi, "")
-        .replace(/-(?:[2-8]bit|q[2-8]_[a-z0-9_]+|gguf|mlx|text)$/gi, "")
+        .replace(/(?:-(?:[2-8]bit|q[2-8]_[a-z0-9_]+|fp16|bf16|gguf|mlx|mtp|text|instruct|it))+$/gi, "")
         .replace(/(\d)p(\d)/gi, "$1.$2")
         .trim();
 }

@@ -65,6 +65,7 @@ test("discoverConfiguredProviders uses localhost baseUrl strictly (zero provider
 
 test("Priors lookup normalization and row matching work for frontier and local quantized IDs", () => {
     assert.equal(normalizeForPriorsLookup("mlx-community/Qwen3.5-9B-4bit"), "Qwen3.5-9B");
+    assert.equal(normalizeForPriorsLookup("rapid-mlx/Qwen3.8-27B-4bit-MTP-MLX"), "Qwen3.8-27B");
     assert.equal(normalizeForPriorsLookup("glm-5p3-flash"), "glm-5.3-flash");
 
     const rows = [
