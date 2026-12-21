@@ -4,6 +4,7 @@ import {
     collectQuota,
     computePressure,
     discoverConfiguredProviders,
+    fetchJson,
     matchPriorsRow,
     normalizeForPriorsLookup,
     parseAnthropicUsage,
@@ -15,6 +16,7 @@ import {
     sanitizeAdapterQuota,
     sanitizeContextTokens,
     sanitizeRouterOverrides,
+    toIso,
     type QuotaSnapshot,
 } from "../model-router/core.ts";
 
@@ -153,6 +155,38 @@ test("pressure thresholds and contextTokens sanitization", () => {
     assert.equal(parseRetryAfterMs("5", NOW), 60_000); // clamped to >= 60s minimum
     assert.equal(parseRetryAfterMs("99999", NOW), 30 * 60_000); // clamped to <= 30m max
     assert.equal(parseRetryAfterMs(null, NOW), undefined);
+
+    // Out-of-range Date timestamps (> 8.64e15) must return undefined, never throw RangeError
+    assert.equal(toIso(1e20), undefined);
+    assert.equal(toIso(NOW), new Date(NOW).toISOString());
+});
+
+test("fetchJson preserves status and Retry-After on plain-text 429 and plain-text 200 /health", async () => {
+    const http = await import("node:http");
+    const srv = http.createServer((req, res) => {
+        if (req.url === "/health") {
+            res.writeHead(200, { "content-type": "text/plain" });
+            res.end("ok");
+            return;
+        }
+        res.writeHead(429, { "content-type": "text/plain", "retry-after": "120" });
+        res.end("Too Many Requests");
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const port = (srv.address() as { port: number }).port;
+    try {
+        const h = await fetchJson(`http://127.0.0.1:${port}/health`, { method: "GET" }, 2000);
+        assert.equal(h.ok, true);
+        assert.equal(h.status, 200);
+        assert.equal(h.data, null);
+
+        const lim = await fetchJson(`http://127.0.0.1:${port}/usage`, { method: "GET" }, 2000);
+        assert.equal(lim.ok, false);
+        assert.equal(lim.status, 429);
+        assert.equal(lim.retryAfterMs, 120_000);
+    } finally {
+        srv.close();
+    }
 });
 
 test("provider parsers: anthropic, codex (limit_reached preservation), and real pi-pocket limit-gate array format", () => {

@@ -3,7 +3,7 @@
  * persistent mypriors.com (MIT) benchmark cache, authoritative metadata fallback,
  * and quality-first deterministic scoring. Erasable TypeScript only.
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export const ALL_TASKS = [
@@ -150,8 +150,9 @@ const finiteNum = (v: unknown): number | undefined => (typeof v === "number" && 
 const cleanStr = (v: unknown, max = 200): string | undefined =>
     typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined;
 const isPlainObj = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === "object" && !Array.isArray(v));
+const isSafeKey = (k: string) => k !== "__proto__" && k !== "constructor" && k !== "prototype";
 const safeEntries = (v: unknown): [string, unknown][] =>
-    isPlainObj(v) ? Object.entries(v).filter(([k]) => k !== "__proto__" && k !== "constructor" && k !== "prototype") : [];
+    isPlainObj(v) ? Object.entries(v).filter(([k]) => isSafeKey(k)) : [];
 
 const cleanStrList = (v: unknown, maxItems = 50, maxLen = 120): string[] | undefined =>
     Array.isArray(v)
@@ -161,10 +162,12 @@ const cleanStrList = (v: unknown, maxItems = 50, maxLen = 120): string[] | undef
           }).slice(0, maxItems)
         : undefined;
 
-const toIso = (v: unknown): string | undefined => {
+export const toIso = (v: unknown): string | undefined => {
     const n = typeof v === "number" ? v : typeof v === "string" && /^\d{10,13}$/.test(v) ? Number(v) : NaN;
-    if (Number.isFinite(n) && n > 0) return new Date(n < 1e12 ? n * 1000 : n).toISOString();
-    return typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : undefined;
+    const ms = Number.isFinite(n) && n > 0 ? (n < 1e12 ? n * 1000 : n) : typeof v === "string" ? Date.parse(v) : NaN;
+    if (!Number.isFinite(ms)) return undefined;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
 };
 
 // ── Priors (mypriors.com, MIT) Persistent Benchmark Cache ────────────────────
@@ -229,9 +232,9 @@ export function matchPriorsRow(queryName: string, rows: readonly Record<string, 
 const benchCachePath = (dataDir: string) => join(dataDir, "x.model-router", "benchmarks.json");
 
 async function readBenchCache(dataDir: string, indexKey: string): Promise<Record<string, BenchmarkRecord>> {
+    const out: Record<string, BenchmarkRecord> = Object.create(null);
     const raw = await readJson(benchCachePath(dataDir));
-    if (raw?.version !== 1 || raw.indexKey !== indexKey) return {};
-    const out: Record<string, BenchmarkRecord> = {};
+    if (raw?.version !== 1 || raw.indexKey !== indexKey) return out;
     for (const [k, v] of safeEntries(raw.entries)) {
         if (!isPlainObj(v)) continue;
         const fetchedAt = finiteNum(v.fetchedAt);
@@ -266,16 +269,17 @@ export async function resolvePriorsBenchmarks(opts: {
     const now = Date.now();
     const customIndex = cleanStr(opts.priorsIndex, 160);
     const indexKey = customIndex || "coding-default-v1";
+    const fullCacheKey = `${opts.dataDir}|${indexKey}`;
 
-    if (!memBenchEntries || memBenchKey !== indexKey) {
+    if (!memBenchEntries || memBenchKey !== fullCacheKey) {
         memBenchEntries = await readBenchCache(opts.dataDir, indexKey);
-        memBenchKey = indexKey;
+        memBenchKey = fullCacheKey;
     }
 
     const entries = memBenchEntries;
     const isFresh = (e?: BenchmarkRecord) =>
         Boolean(e && ((!e.missing && (e.measuredPct ?? 0) >= 100 && e.indexScore !== undefined) || now - e.fetchedAt < PARTIAL_BENCH_RETRY_MS));
-    const toFetch = [...new Set(opts.modelIds.map(normalizeForPriorsLookup).filter((s) => s.length >= 2))].filter((id) =>
+    const toFetch = [...new Set(opts.modelIds.map(normalizeForPriorsLookup).filter((s) => s.length >= 2 && isSafeKey(s)))].filter((id) =>
         opts.force ? !entries[id] || entries[id].missing || (entries[id].measuredPct ?? 0) < 100 : !isFresh(entries[id]),
     );
     if (!toFetch.length) return entries;
@@ -307,8 +311,10 @@ export async function resolvePriorsBenchmarks(opts: {
     if (changed && opts.persist !== false) {
         try {
             const file = benchCachePath(opts.dataDir);
+            const tmp = `${file}.${process.pid}.${now}.tmp`;
             await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-            await writeFile(file, JSON.stringify({ version: 1, indexKey, entries }, null, 2) + "\n", { mode: 0o600 });
+            await writeFile(tmp, JSON.stringify({ version: 1, indexKey, entries }, null, 2) + "\n", { mode: 0o600 });
+            await rename(tmp, file);
         } catch {}
     }
     return entries;
@@ -714,7 +720,7 @@ export function parseRetryAfterMs(headerVal: string | null, now = Date.now()): n
     return undefined;
 }
 
-async function fetchJson(url: string, init: RequestInit, timeoutMs: number, signal?: AbortSignal, retries = 0) {
+export async function fetchJson(url: string, init: RequestInit, timeoutMs: number, signal?: AbortSignal, retries = 0) {
     for (let attempt = 0; attempt <= retries; attempt++) {
         const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
         try {
@@ -722,6 +728,7 @@ async function fetchJson(url: string, init: RequestInit, timeoutMs: number, sign
             const retryAfterMs = res.status === 429 ? parseRetryAfterMs(res.headers.get("retry-after")) : undefined;
             const len = Number(res.headers.get("content-length") ?? NaN);
             if ((Number.isFinite(len) && len > MAX_FETCH_BYTES) || !res.body) {
+                await res.body?.cancel().catch(() => {});
                 return { ok: res.ok, status: res.status, data: null, retryAfterMs };
             }
             const reader = res.body.getReader();
@@ -738,8 +745,12 @@ async function fetchJson(url: string, init: RequestInit, timeoutMs: number, sign
                 }
                 chunks.push(value);
             }
-            const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-            return { ok: res.ok, status: res.status, data: isPlainObj(parsed) ? parsed : null, retryAfterMs };
+            let data: Record<string, unknown> | null = null;
+            try {
+                const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+                if (isPlainObj(parsed)) data = parsed;
+            } catch {}
+            return { ok: res.ok, status: res.status, data, retryAfterMs };
         } catch {
             if (signal?.aborted || attempt >= retries) return { ok: false, status: 0, data: null, retryAfterMs: undefined };
         }
@@ -756,7 +767,7 @@ const readJson = (p: string) =>
 // ponytail: short read-through cache in memory (recomputes cleanly on restart).
 let cachedSnapshot: QuotaSnapshot | null = null;
 let cachedKey = "";
-const oauthProbeState = new Map<string, { lastAttemptAt: number; backoffUntil: number; consecutive429: number; lastGood?: ProviderQuota }>();
+const oauthProbeState = new Map<string, { lastAttemptAt: number; backoffUntil: number; consecutive429: number; tokenTail?: string; lastGood?: ProviderQuota }>();
 
 export async function collectQuota(opts: {
     agentDir: string;
@@ -790,9 +801,9 @@ export async function collectQuota(opts: {
         const state = gates.get(q.provider);
         if (!state) return q;
         const limited = [...state.modelGates.keys()];
-        return state.providerGate
-            ? { ...q, status: "rate-limited", pressure: "unavailable", usedPercent: 100, resetAt: new Date(state.providerGate.until).toISOString(), note: state.providerGate.reason ?? q.note ?? "Rate-limited in provider-limits.", ...(limited.length ? { rateLimitedModels: limited } : {}) }
-            : limited.length ? { ...q, rateLimitedModels: limited } : q;
+        if (!state.providerGate) return limited.length ? { ...q, rateLimitedModels: limited } : q;
+        const resetAt = toIso(state.providerGate.until);
+        return { ...q, status: "rate-limited", pressure: "unavailable", usedPercent: 100, ...(resetAt ? { resetAt } : {}), note: state.providerGate.reason ?? q.note ?? "Rate-limited in provider-limits.", ...(limited.length ? { rateLimitedModels: limited } : {}) };
     };
 
     const collectOAuth = async (provider: "anthropic" | "openai-codex", url: string, extraHeaders: (e: Record<string, unknown>) => Record<string, string>, parse: (d: Record<string, unknown> | null, t: number) => ProviderQuota): Promise<ProviderQuota> => {
@@ -808,7 +819,12 @@ export async function collectQuota(opts: {
         }
 
         // Good-citizen rate limiting for remote OAuth usage APIs: max once per 5m (30s on manual refresh) + 429 backoff.
-        const st = oauthProbeState.get(provider) ?? { lastAttemptAt: 0, backoffUntil: 0, consecutive429: 0 };
+        const probeKey = `${opts.agentDir}:${provider}`;
+        const tokenTail = access.slice(-8);
+        let st = oauthProbeState.get(probeKey);
+        if (!st || (st.tokenTail && st.tokenTail !== tokenTail)) {
+            st = { lastAttemptAt: 0, backoffUntil: 0, consecutive429: 0, tokenTail };
+        }
         if (st.backoffUntil > now) {
             const untilStr = new Date(st.backoffUntil).toLocaleTimeString();
             if (st.lastGood) return mergeGates({ ...st.lastGood, note: `${st.lastGood.note ?? "Cached"} (usage probe 429 backoff until ${untilStr})` });
@@ -820,7 +836,7 @@ export async function collectQuota(opts: {
         }
 
         st.lastAttemptAt = now;
-        oauthProbeState.set(provider, st);
+        oauthProbeState.set(probeKey, st);
         const res = await fetchJson(url, { method: "GET", headers: { Authorization: `Bearer ${access}`, Accept: "application/json", ...extraHeaders(entry ?? {}) } }, 5000, opts.signal, 1);
         if (res.status === 401) {
             st.consecutive429 = 0;

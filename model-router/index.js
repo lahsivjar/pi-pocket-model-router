@@ -26,51 +26,25 @@ function statusChip(quota, active) {
     const list = Object.values(providers);
     if (list.length === 0) return { text: "Router", short: "Router", title: "Model Router — tap to load quota" };
 
-    // Prefer the current session's active provider; fall back to highest-urgency configured provider.
-    const rank = (p) =>
-        p.status === "offline" || p.status === "rate-limited"
-            ? 300 + (p.usedPercent ?? 100)
-            : p.pressure === "critical"
-              ? 200 + (p.usedPercent ?? 90)
-              : p.pressure === "conserve"
-                ? 100 + (p.usedPercent ?? 70)
-                : typeof p.usedPercent === "number"
-                  ? p.usedPercent
-                  : -1;
+    const title = list
+        .map((p) => `${p.provider}: ${typeof p.usedPercent === "number" ? `${p.usedPercent}%` : p.status}`)
+        .join(" · ");
 
-    const picked =
-        (active?.provider && providers[active.provider]) ||
-        [...list].sort((a, b) => rank(b) - rank(a))[0];
+    // Only highlight a specific provider when the active session resolves to one.
+    // On subagents/PiP (where session/:id returns 404) or home screen, stay neutral "Router" with full tooltip.
+    const picked = active?.provider ? providers[active.provider] : null;
+    if (!picked) return { text: "Router", short: "Router", title };
 
     const name = picked.provider.replace(/-proxy$/, "");
-    const header = active?.provider && active?.modelId ? `Session: ${active.provider}/${active.modelId} · ` : "";
-    const title =
-        header +
-        list
-            .map((p) => `${p.provider}: ${typeof p.usedPercent === "number" ? `${p.usedPercent}%` : p.status}`)
-            .join(" · ");
+    const fullTitle = active?.modelId ? `Session: ${active.provider}/${active.modelId} · ${title}` : title;
 
-    if (picked.status === "offline") {
-        return { text: `${name} offline`, short: `${name}:off`, title, tone: "error" };
-    }
-    if (picked.status === "rate-limited") {
-        return { text: `${name} limit`, short: `${name}:100%`, title, tone: "error" };
-    }
+    if (picked.status === "offline") return { text: `${name} offline`, short: `${name}:off`, title: fullTitle, tone: "error" };
+    if (picked.status === "rate-limited") return { text: `${name} limit`, short: `${name}:100%`, title: fullTitle, tone: "error" };
     if (typeof picked.usedPercent === "number") {
         const pct = Math.round(picked.usedPercent);
-        return {
-            text: `${name} ${pct}%`,
-            short: `${name.slice(0, 3)}:${pct}%`,
-            title,
-            tone: pct >= 90 ? "error" : pct >= 70 ? "warn" : undefined,
-        };
+        return { text: `${name} ${pct}%`, short: `${name.slice(0, 3)}:${pct}%`, title: fullTitle, tone: pct >= 90 ? "error" : pct >= 70 ? "warn" : undefined };
     }
-    return {
-        text: `${name} ${picked.status}`,
-        short: name.slice(0, 6),
-        title,
-        tone: picked.status === "auth-expired" || picked.status === "degraded" ? "warn" : undefined,
-    };
+    return { text: `${name} ${picked.status}`, short: name.slice(0, 6), title: fullTitle, tone: picked.status === "auth-expired" || picked.status === "degraded" ? "warn" : undefined };
 }
 
 export default function setup(pocket) {
