@@ -320,17 +320,17 @@ function costScoreFromSignals(isLocal: boolean, cost?: { readonly input: number;
     const inp = cost ? finiteNum(cost.input) : undefined;
     const out = cost ? finiteNum(cost.output) : undefined;
     const blended = inp !== undefined && out !== undefined && inp >= 0 && out >= 0 ? inp + out * 0.25 : undefined;
-    if (isLocal || blended === 0) return { tier: "local", costScore: 0, costSource: "local" };
+    if (isLocal) return { tier: "local", costScore: 0, costSource: "local" };
     if (blended !== undefined) {
         return {
-            ...(blended <= 3 ? { tier: "economy" as const, costScore: 2 } : blended <= 8.5 ? { tier: "standard" as const, costScore: 5 } : { tier: "flagship" as const, costScore: blended > 14 ? 9 : 8.2 }),
+            ...(blended === 0 ? { tier: "economy" as const, costScore: 0 } : blended <= 3 ? { tier: "economy" as const, costScore: 2 } : blended <= 8.5 ? { tier: "standard" as const, costScore: 5 } : { tier: "flagship" as const, costScore: blended > 14 ? 9 : 8.2 }),
             costSource: "provider-price",
         };
     }
     if (costPerTask !== undefined && costPerTask >= 0) {
         return {
-            ...(costPerTask === 0 ? { tier: "local" as const, costScore: 0 } : costPerTask <= 0.01 ? { tier: "economy" as const, costScore: 2 } : costPerTask <= 0.065 ? { tier: "standard" as const, costScore: 5 } : { tier: "flagship" as const, costScore: costPerTask > 0.12 ? 9 : 7.8 }),
-            costSource: costPerTask === 0 ? "local" : "priors-estimate",
+            ...(costPerTask === 0 ? { tier: "economy" as const, costScore: 0 } : costPerTask <= 0.01 ? { tier: "economy" as const, costScore: 2 } : costPerTask <= 0.065 ? { tier: "standard" as const, costScore: 5 } : { tier: "flagship" as const, costScore: costPerTask > 0.12 ? 9 : 7.8 }),
+            costSource: "priors-estimate",
         };
     }
     return { tier: "standard", costScore: 6.5, costSource: "unknown" };

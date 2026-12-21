@@ -90,6 +90,10 @@ test("resolveModelProfile uses Priors benchmarks to distinguish strong vs weak l
     assert.equal(resolveModelProfile("a/m2", { cost: { input: 3, output: 15 } }).tier, "standard");
     assert.equal(resolveModelProfile("a/m3", { cost: { input: 8, output: 40 } }).tier, "flagship");
     assert.equal(resolveModelProfile("a/m4", undefined, undefined, false, { indexScore: 50, costPerTaskUsd: 0.03, fetchedAt: NOW }).costSource, "priors-estimate");
+    // Hosted $0 model (e.g. promo/free Priors costPerTaskUsd=0) must stay economy/priors-estimate, NEVER "local"
+    const freeHosted = resolveModelProfile("cloud/free-promo", undefined, undefined, false, { indexScore: 50, costPerTaskUsd: 0, fetchedAt: NOW });
+    assert.equal(freeHosted.tier, "economy");
+    assert.equal(freeHosted.costSource, "priors-estimate");
     assert.equal(resolveModelProfile("a/m5").costSource, "unknown");
 
     // Local frontier-class model with high Priors score outranks local 9B model significantly
