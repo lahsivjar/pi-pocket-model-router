@@ -26,6 +26,10 @@ const VALID_TIERS = new Set<string>(["local", "economy", "standard", "flagship"]
 const MAX_FETCH_BYTES = 256 * 1024;
 const MAX_CONTEXT_TOKENS = 10_000_000;
 const PARTIAL_BENCH_RETRY_MS = 7 * 86_400_000;
+const OAUTH_MIN_POLL_MS = 5 * 60_000;
+const OAUTH_FORCE_COOLDOWN_MS = 30_000;
+const OAUTH_429_BASE_BACKOFF_MS = 5 * 60_000;
+const OAUTH_429_MAX_BACKOFF_MS = 30 * 60_000;
 
 export const DEFAULT_PRIORS_INDEX = {
     strictness: 0,
@@ -692,13 +696,25 @@ export function parseProviderLimitGates(raw: unknown, now = Date.now()): Map<str
     return out;
 }
 
+export function parseRetryAfterMs(headerVal: string | null, now = Date.now()): number | undefined {
+    if (!headerVal) return undefined;
+    const secs = Number(headerVal.trim());
+    if (Number.isFinite(secs) && secs > 0) return clamp(secs * 1000, 60_000, OAUTH_429_MAX_BACKOFF_MS);
+    const ts = Date.parse(headerVal);
+    if (!Number.isNaN(ts) && ts > now) return clamp(ts - now, 60_000, OAUTH_429_MAX_BACKOFF_MS);
+    return undefined;
+}
+
 async function fetchJson(url: string, init: RequestInit, timeoutMs: number, signal?: AbortSignal, retries = 0) {
     for (let attempt = 0; attempt <= retries; attempt++) {
         const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
         try {
             const res = await fetch(url, { ...init, redirect: "error", signal: sig });
+            const retryAfterMs = res.status === 429 ? parseRetryAfterMs(res.headers.get("retry-after")) : undefined;
             const len = Number(res.headers.get("content-length") ?? NaN);
-            if ((Number.isFinite(len) && len > MAX_FETCH_BYTES) || !res.body) return { ok: res.ok, status: res.status, data: null };
+            if ((Number.isFinite(len) && len > MAX_FETCH_BYTES) || !res.body) {
+                return { ok: res.ok, status: res.status, data: null, retryAfterMs };
+            }
             const reader = res.body.getReader();
             const chunks: Uint8Array[] = [];
             let total = 0;
@@ -709,17 +725,17 @@ async function fetchJson(url: string, init: RequestInit, timeoutMs: number, sign
                 total += value.byteLength;
                 if (total > MAX_FETCH_BYTES) {
                     await reader.cancel().catch(() => {});
-                    return { ok: false, status: res.status, data: null };
+                    return { ok: false, status: res.status, data: null, retryAfterMs };
                 }
                 chunks.push(value);
             }
             const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-            return { ok: res.ok, status: res.status, data: isPlainObj(parsed) ? parsed : null };
+            return { ok: res.ok, status: res.status, data: isPlainObj(parsed) ? parsed : null, retryAfterMs };
         } catch {
-            if (signal?.aborted || attempt >= retries) return { ok: false, status: 0, data: null };
+            if (signal?.aborted || attempt >= retries) return { ok: false, status: 0, data: null, retryAfterMs: undefined };
         }
     }
-    return { ok: false, status: 0, data: null };
+    return { ok: false, status: 0, data: null, retryAfterMs: undefined };
 }
 
 const readJson = (p: string) =>
@@ -731,6 +747,7 @@ const readJson = (p: string) =>
 // ponytail: short read-through cache in memory (recomputes cleanly on restart).
 let cachedSnapshot: QuotaSnapshot | null = null;
 let cachedKey = "";
+const oauthProbeState = new Map<string, { lastAttemptAt: number; backoffUntil: number; consecutive429: number; lastGood?: ProviderQuota }>();
 
 export async function collectQuota(opts: {
     agentDir: string;
@@ -780,17 +797,45 @@ export async function collectQuota(opts: {
         if (Number(entry?.expires ?? 0) > 0 && Number(entry?.expires) <= now + 30_000) {
             return mergeGates({ provider, status: "auth-expired", pressure: "unknown", note: "Cached OAuth token expired; refreshes on next turn.", fetchedAt: now });
         }
+
+        // Good-citizen rate limiting for remote OAuth usage APIs: max once per 5m (30s on manual refresh) + 429 backoff.
+        const st = oauthProbeState.get(provider) ?? { lastAttemptAt: 0, backoffUntil: 0, consecutive429: 0 };
+        if (st.backoffUntil > now) {
+            const untilStr = new Date(st.backoffUntil).toLocaleTimeString();
+            if (st.lastGood) return mergeGates({ ...st.lastGood, note: `${st.lastGood.note ?? "Cached"} (usage probe 429 backoff until ${untilStr})` });
+            return mergeGates({ provider, status: "degraded", pressure: "unknown", note: `Usage probe rate-limited (HTTP 429); retrying after ${untilStr}.`, fetchedAt: now });
+        }
+        const minGap = opts.force ? OAUTH_FORCE_COOLDOWN_MS : OAUTH_MIN_POLL_MS;
+        if (st.lastGood && now - st.lastAttemptAt < minGap) {
+            return mergeGates(st.lastGood);
+        }
+
+        st.lastAttemptAt = now;
+        oauthProbeState.set(provider, st);
         const res = await fetchJson(url, { method: "GET", headers: { Authorization: `Bearer ${access}`, Accept: "application/json", ...extraHeaders(entry ?? {}) } }, 5000, opts.signal, 1);
-        if (res.status === 401) return mergeGates({ provider, status: "auth-expired", pressure: "unknown", note: "OAuth token expired; refreshes on next turn.", fetchedAt: now });
+        if (res.status === 401) {
+            st.consecutive429 = 0;
+            return mergeGates({ provider, status: "auth-expired", pressure: "unknown", note: "OAuth token expired; refreshes on next turn.", fetchedAt: now });
+        }
+        if (res.status === 429) {
+            st.consecutive429 += 1;
+            const waitMs = res.retryAfterMs ?? Math.min(OAUTH_429_MAX_BACKOFF_MS, OAUTH_429_BASE_BACKOFF_MS * 2 ** (st.consecutive429 - 1));
+            st.backoffUntil = now + waitMs;
+            const untilStr = new Date(st.backoffUntil).toLocaleTimeString();
+            if (st.lastGood) return mergeGates({ ...st.lastGood, note: `${st.lastGood.note ?? "Cached"} (usage probe 429 backoff until ${untilStr})` });
+            return mergeGates({ provider, status: "degraded", pressure: "unknown", note: `Usage probe rate-limited (HTTP 429); backing off until ${untilStr}.`, fetchedAt: now });
+        }
         if (!res.ok) {
-            // Keep recent last-known-good quota (<=15m) on transient network timeouts instead of wiping it to degraded.
-            const prev = cachedSnapshot?.providers[provider];
-            if (res.status === 0 && prev && prev.status === "ok" && now - prev.fetchedAt < 900_000) {
-                return mergeGates({ ...prev, note: `${prev.note ?? "Cached"} (last probe timed out)` });
+            if (res.status === 0 && st.lastGood && now - st.lastGood.fetchedAt < 900_000) {
+                return mergeGates({ ...st.lastGood, note: `${st.lastGood.note ?? "Cached"} (last probe timed out)` });
             }
             return mergeGates({ provider, status: "degraded", pressure: "unknown", note: res.status ? `Usage probe HTTP ${res.status}.` : "Usage probe timed out / network error.", fetchedAt: now });
         }
-        return mergeGates(parse(res.data, now));
+        st.consecutive429 = 0;
+        st.backoffUntil = 0;
+        const parsed = parse(res.data, now);
+        if (parsed.status === "ok" || parsed.status === "rate-limited") st.lastGood = parsed;
+        return mergeGates(parsed);
     };
 
     const localSet = new Set<string>();

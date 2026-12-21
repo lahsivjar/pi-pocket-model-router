@@ -9,6 +9,7 @@ import {
     parseAnthropicUsage,
     parseCodexUsage,
     parseProviderLimitGates,
+    parseRetryAfterMs,
     recommendModels,
     resolveModelProfile,
     sanitizeAdapterQuota,
@@ -139,6 +140,11 @@ test("pressure thresholds and contextTokens sanitization", () => {
     assert.equal(sanitizeContextTokens(NaN), 32_000);
     assert.equal(sanitizeContextTokens(-500), 32_000);
     assert.equal(sanitizeContextTokens(99_999_999), 10_000_000);
+
+    assert.equal(parseRetryAfterMs("120", NOW), 120_000);
+    assert.equal(parseRetryAfterMs("5", NOW), 60_000); // clamped to >= 60s minimum
+    assert.equal(parseRetryAfterMs("99999", NOW), 30 * 60_000); // clamped to <= 30m max
+    assert.equal(parseRetryAfterMs(null, NOW), undefined);
 });
 
 test("provider parsers: anthropic, codex (limit_reached preservation), and real pi-pocket limit-gate array format", () => {
