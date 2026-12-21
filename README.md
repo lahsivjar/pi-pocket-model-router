@@ -2,6 +2,8 @@
 
 Quota-aware multi-model routing for [Pi Pocket](https://github.com/TannerMidd/pi-pocket): live quota visibility for your configured providers, real coding/agentic benchmarks from [Priors](https://mypriors.com) (MIT), and task-based model picks for both humans and subagents without breaking prompt caching.
 
+![Model Router UI](assets/screenshot.png)
+
 ## Why Model Router
 
 - **Balance quality and spend:** Uses real measured benchmark scores from [Priors](https://mypriors.com) (`adamholter/priors`, MIT) so strong open-weight or local models on capable hardware compete fairly with closed frontier models — without guessing capability from price or brittle model-name regexes.

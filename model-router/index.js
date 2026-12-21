@@ -133,7 +133,7 @@ export default function setup(pocket) {
         const r = data.route;
 
         return html`<div class="mr">
-            <div class="setting">
+            <div class="mr-row">
                 <div>
                     <strong>Model Router</strong>
                     <div class="muted small">
@@ -198,7 +198,7 @@ export default function setup(pocket) {
             <div class="mr-pills">
                 <span class="muted small mr-lbl">Context</span>
                 ${CTXS.map((c) => html`<button key=${c} class=${`mr-pill ${ctx === c ? "mr-on" : ""}`} onClick=${() => setCtx(c)}>${c / 1000}k</button>`)}
-                <label class="small" title="Checked = only models enabled for subagents; unchecked = all configured models">
+                <label class="small mr-check" title="Checked = only models enabled for subagents; unchecked = all configured models">
                     <input type="checkbox" checked=${subOnly} onChange=${(e) => setSubOnly(Boolean(e.target.checked))} /> Subagent allowlist only
                 </label>
             </div>
@@ -220,7 +220,7 @@ export default function setup(pocket) {
             ${r?.alternatives?.length
                 ? html`<div class="muted small">Runner-ups</div>`
                 : null}
-            ${r?.alternatives?.map((a) => html`<div class="setting small" key=${a.spec}><span class="mono">${a.spec}${a.recommendedThinking ? ` (${a.recommendedThinking})` : ""}</span><span class="mono muted">${a.score}/100 · ${a.pressure}</span></div>`)}
+            ${r?.alternatives?.map((a) => html`<div class="mr-row mr-alt small" key=${a.spec}><span class="mono">${a.spec}${a.recommendedThinking ? ` (${a.recommendedThinking})` : ""}</span><span class="mono muted">${a.score}/100 · ${a.pressure}</span></div>`)}
 
             ${r?.excluded?.length ? html`<details class="small muted"><summary>Excluded (${r.excluded.length})</summary>${r.excluded.map((e) => html`<div class="mr-row" key=${e.spec}><span class="mono">${e.spec}</span><span>${e.reason}</span></div>`)}</details>` : null}
         </div>`;

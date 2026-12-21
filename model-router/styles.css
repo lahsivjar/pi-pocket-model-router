@@ -21,5 +21,8 @@
 .mr-err { color: var(--err); border-color: var(--err); }
 .mr-muted { color: var(--muted); }
 .mr-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mr-check { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; cursor: pointer; }
+.mr-check input { width: auto; margin: 0; }
+.mr-alt { padding: 6px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); }
 .mr-pill { appearance: none; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; font-size: 0.8rem; cursor: pointer; }
 .mr-on { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
