@@ -19,6 +19,7 @@ export type TaskType = (typeof ALL_TASKS)[number];
 export type QuotaPressure = "normal" | "conserve" | "critical" | "unavailable" | "unknown";
 export type ProviderStatus = "ok" | "degraded" | "rate-limited" | "auth-expired" | "offline" | "unknown";
 export type ModelTier = "local" | "economy" | "standard" | "flagship";
+export type CostSource = "local" | "provider-price" | "priors-estimate" | "override" | "unknown";
 
 const VALID_STATUSES = new Set<string>(["ok", "degraded", "rate-limited", "auth-expired", "offline", "unknown"]);
 const VALID_PRESSURES = new Set<string>(["normal", "conserve", "critical", "unavailable", "unknown"]);
@@ -96,6 +97,7 @@ export interface ModelProfile {
     readonly tier: ModelTier;
     readonly contextWindow: number;
     readonly costScore: number;
+    readonly costSource: CostSource;
     readonly speedScore: number;
     readonly thinkingLevels: readonly string[];
     readonly taskScores: Record<TaskType, number>;
@@ -114,6 +116,7 @@ export interface ModelRecommendation {
     readonly spec: string;
     readonly provider: string;
     readonly tier: ModelTier;
+    readonly costSource: CostSource;
     readonly score: number;
     readonly contextWindow: number;
     readonly recommendedThinking?: string;
@@ -313,18 +316,24 @@ export async function resolvePriorsBenchmarks(opts: {
 
 // ── Quality-First Authoritative Model Profiling ──────────────────────────────
 
-function costScoreFromSignals(isLocal: boolean, cost?: { readonly input: number; readonly output: number }, costPerTask?: number): { tier: ModelTier; costScore: number } {
+function costScoreFromSignals(isLocal: boolean, cost?: { readonly input: number; readonly output: number }, costPerTask?: number): { tier: ModelTier; costScore: number; costSource: CostSource } {
     const inp = cost ? finiteNum(cost.input) : undefined;
     const out = cost ? finiteNum(cost.output) : undefined;
     const blended = inp !== undefined && out !== undefined && inp >= 0 && out >= 0 ? inp + out * 0.25 : undefined;
-    if (isLocal || blended === 0) return { tier: "local", costScore: 0 };
+    if (isLocal || blended === 0) return { tier: "local", costScore: 0, costSource: "local" };
     if (blended !== undefined) {
-        return blended <= 3 ? { tier: "economy", costScore: 2 } : blended <= 8.5 ? { tier: "standard", costScore: 5 } : { tier: "flagship", costScore: blended > 14 ? 9 : 8.2 };
+        return {
+            ...(blended <= 3 ? { tier: "economy" as const, costScore: 2 } : blended <= 8.5 ? { tier: "standard" as const, costScore: 5 } : { tier: "flagship" as const, costScore: blended > 14 ? 9 : 8.2 }),
+            costSource: "provider-price",
+        };
     }
     if (costPerTask !== undefined && costPerTask >= 0) {
-        return costPerTask === 0 ? { tier: "local", costScore: 0 } : costPerTask <= 0.01 ? { tier: "economy", costScore: 2 } : costPerTask <= 0.065 ? { tier: "standard", costScore: 5 } : { tier: "flagship", costScore: costPerTask > 0.12 ? 9 : 7.8 };
+        return {
+            ...(costPerTask === 0 ? { tier: "local" as const, costScore: 0 } : costPerTask <= 0.01 ? { tier: "economy" as const, costScore: 2 } : costPerTask <= 0.065 ? { tier: "standard" as const, costScore: 5 } : { tier: "flagship" as const, costScore: costPerTask > 0.12 ? 9 : 7.8 }),
+            costSource: costPerTask === 0 ? "local" : "priors-estimate",
+        };
     }
-    return { tier: "standard", costScore: 6.5 };
+    return { tier: "standard", costScore: 6.5, costSource: "unknown" };
 }
 
 const activeThinkingLevels = (levels?: readonly string[]) =>
@@ -412,7 +421,7 @@ export function resolveModelProfile(
             : 128_000;
 
     const validBench = benchmark && !benchmark.missing && benchmark.indexScore !== undefined ? benchmark : undefined;
-    const { tier, costScore } = costScoreFromSignals(isLocalProvider, meta?.cost, validBench?.costPerTaskUsd);
+    const { tier, costScore, costSource } = costScoreFromSignals(isLocalProvider, meta?.cost, validBench?.costPerTaskUsd);
 
     const speedScore =
         tier === "local"
@@ -435,7 +444,7 @@ export function resolveModelProfile(
         taskScores = { explore: ex + ctxBonus, triage: tr + thinkBonus * 0.5, "mechanical-edit": ed, "code-review": rv + thinkBonus, architecture: ar + thinkBonus, summarize: su + ctxBonus };
     }
 
-    const base: ModelProfile = { spec, provider, modelId, tier, contextWindow, costScore, speedScore, thinkingLevels, taskScores, ...(validBench ? { benchmark: validBench } : {}) };
+    const base: ModelProfile = { spec, provider, modelId, tier, contextWindow, costScore, costSource, speedScore, thinkingLevels, taskScores, ...(validBench ? { benchmark: validBench } : {}) };
     const custom = overrides?.models?.[spec] ? sanitizeRouterOverrides({ models: { [spec]: overrides.models[spec] } }).models?.[spec] : undefined;
     if (!custom) return base;
 
@@ -443,7 +452,7 @@ export function resolveModelProfile(
         ...base,
         ...(custom.tier ? { tier: custom.tier } : {}),
         ...(custom.contextWindow ? { contextWindow: custom.contextWindow } : {}),
-        ...(custom.costScore !== undefined ? { costScore: custom.costScore } : {}),
+        ...(custom.costScore !== undefined ? { costScore: custom.costScore, costSource: "override" as const } : {}),
         ...(custom.speedScore !== undefined ? { speedScore: custom.speedScore } : {}),
         ...(custom.thinkingLevels ? { thinkingLevels: activeThinkingLevels(custom.thinkingLevels) } : {}),
         ...(custom.notes ? { notes: custom.notes } : {}),
@@ -972,6 +981,7 @@ export function recommendModels(input: {
             spec: p.spec,
             provider: p.provider,
             tier: p.tier,
+            costSource: p.costSource,
             score: clamp(Math.round(score * 10) / 10, 0, 100),
             contextWindow: p.contextWindow,
             recommendedThinking: pickRecommendedThinking(task, activeThinking),

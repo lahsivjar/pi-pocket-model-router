@@ -3,6 +3,21 @@ export const pocketApi = 1;
 
 const ICON = "M5 6h4v4H5zM15 4h4v4h-4zM15 16h4v4h-4zM9 8h3a2 2 0 012 2v6a2 2 0 002 2h-1M9 8h6";
 const TASKS = ["explore", "triage", "mechanical-edit", "code-review", "architecture", "summarize"];
+const TASK_DESC = {
+    explore: "Codebase search, reading files, and tracing symbols — favors speed and low cost (58% quality / 27% cost / 15% speed).",
+    triage: "Debugging failing tests, CI logs, and stack traces — quality-led with moderate cost sensitivity (72% / 18% / 10%).",
+    "mechanical-edit": "Routine refactors, renames, and straightforward edits — balances reliability and cost (68% / 20% / 12%).",
+    "code-review": "Reviewing diffs and PRs for bugs, edge cases, and security — strongly favors capability (84% / 10% / 6%).",
+    architecture: "System design, complex debugging, and multi-file planning — maximizes capability (88% / 8% / 4%).",
+    summarize: "Compaction, digesting long threads, and condensing reports — favors low cost and fast output (52% / 32% / 16%).",
+};
+const COST_LABEL = {
+    local: "$0 local",
+    "provider-price": "exact provider pricing",
+    "priors-estimate": "Priors est. pricing",
+    override: "custom override pricing",
+    unknown: "unknown pricing (default)",
+};
 const CTXS = [32000, 100000, 250000];
 const tone = (p) => (p === "critical" || p === "unavailable" ? "err" : p === "conserve" ? "warn" : p === "normal" ? "ok" : "muted");
 
@@ -202,6 +217,7 @@ export default function setup(pocket) {
                 <span class="muted small mr-lbl">Task</span>
                 ${TASKS.map((t) => html`<button key=${t} class=${`mr-pill ${task === t ? "mr-on" : ""}`} onClick=${() => setTask(t)}>${t}</button>`)}
             </div>
+            ${TASK_DESC[task] ? html`<div class="muted small">${TASK_DESC[task]}</div>` : null}
             <div class="mr-pills">
                 <span class="muted small mr-lbl">Context</span>
                 ${CTXS.map((c) => html`<button key=${c} class=${`mr-pill ${ctx === c ? "mr-on" : ""}`} onClick=${() => setCtx(c)}>${c / 1000}k</button>`)}
@@ -214,7 +230,10 @@ export default function setup(pocket) {
                 ? html`<div class="mr-card"><div class="small muted">${r.note}</div></div>`
                 : r?.top
                   ? html`<div class="mr-card mr-pick">
-                        <div class="muted small">Recommended (${subOnly ? "subagents" : "all configured models"})</div>
+                        <div class="mr-row">
+                            <span class="muted small">Recommended (${subOnly ? "subagents" : "all configured models"})</span>
+                            ${r.top.costSource ? html`<span class="mr-tag mr-muted">${COST_LABEL[r.top.costSource] ?? r.top.costSource}</span>` : null}
+                        </div>
                         <div class="mr-row">
                             <span class="mono"><strong>${r.top.spec}</strong></span>
                             <span class="mono small">score <strong>${r.top.score}</strong>/100${r.top.recommendedThinking ? ` · thinking: ${r.top.recommendedThinking}` : ""}</span>
@@ -227,7 +246,7 @@ export default function setup(pocket) {
             ${r?.alternatives?.length
                 ? html`<div class="muted small">Runner-ups</div>`
                 : null}
-            ${r?.alternatives?.map((a) => html`<div class="mr-row mr-alt small" key=${a.spec}><span class="mono">${a.spec}${a.recommendedThinking ? ` (${a.recommendedThinking})` : ""}</span><span class="mono muted">${a.score}/100 · ${a.pressure}</span></div>`)}
+            ${r?.alternatives?.map((a) => html`<div class="mr-row mr-alt small" key=${a.spec}><span class="mono">${a.spec}${a.recommendedThinking ? ` (${a.recommendedThinking})` : ""}</span><span class="mono muted">${a.costSource ? `${COST_LABEL[a.costSource] ?? a.costSource} · ` : ""}${a.score}/100 · ${a.pressure}</span></div>`)}
 
             ${r?.excluded?.length ? html`<details class="small muted"><summary>Excluded (${r.excluded.length})</summary>${r.excluded.map((e) => html`<div class="mr-row" key=${e.spec}><span class="mono">${e.spec}</span><span>${e.reason}</span></div>`)}</details>` : null}
         </div>`;

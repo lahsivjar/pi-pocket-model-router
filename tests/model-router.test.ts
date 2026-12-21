@@ -84,9 +84,13 @@ test("Priors lookup normalization and row matching work for frontier and local q
 
 test("resolveModelProfile uses Priors benchmarks to distinguish strong vs weak local models and respects real pricing tiers", () => {
     // Haiku ($1/$5) -> economy; Sonnet ($3/$15) -> standard; Flagship ($8/$40) -> flagship
-    assert.equal(resolveModelProfile("a/m1", { cost: { input: 1, output: 5 } }).tier, "economy");
+    const pEcon = resolveModelProfile("a/m1", { cost: { input: 1, output: 5 } });
+    assert.equal(pEcon.tier, "economy");
+    assert.equal(pEcon.costSource, "provider-price");
     assert.equal(resolveModelProfile("a/m2", { cost: { input: 3, output: 15 } }).tier, "standard");
     assert.equal(resolveModelProfile("a/m3", { cost: { input: 8, output: 40 } }).tier, "flagship");
+    assert.equal(resolveModelProfile("a/m4", undefined, undefined, false, { indexScore: 50, costPerTaskUsd: 0.03, fetchedAt: NOW }).costSource, "priors-estimate");
+    assert.equal(resolveModelProfile("a/m5").costSource, "unknown");
 
     // Local frontier-class model with high Priors score outranks local 9B model significantly
     const local9b = resolveModelProfile(
