@@ -67,8 +67,9 @@ Models are excluded (with reasons shown under **Excluded**) if:
   `costScore` (`0` = free, `10` = most expensive) is picked from the first available signal:
   1. Verified `$0` local server or `$0` cost → `0` (`costEff = 10.0`)
   2. Token pricing (`blended = input $/1M + 0.25 × output $/1M`): `≤ $3.0` → `2.0` (`economy`), `≤ $8.5` → `5.0` (`standard`), `≤ $14.0` → `8.2`, `> $14.0` → `9.0` (`flagship`)
-  3. Priors measured `Cost per task` (USD): `$0` → `0`, `≤ $0.01` → `2.0`, `≤ $0.04` → `5.0`, `≤ $0.12` → `7.8`, `> $0.12` → `9.0`
+  3. Priors measured `Cost per task` (USD): `$0` → `0`, `≤ $0.01` → `2.0`, `≤ $0.065` → `5.0`, `≤ $0.12` → `7.8`, `> $0.12` → `9.0`
   4. Unknown cost → conservative `6.5` (`costEff = 3.5`)
+  *(When Priors is enabled, these cost tiers affect only Cost Efficiency — Capability comes strictly from the Priors benchmark score.)*
 - **Speed (`spd`):**
   - Verified local model → `9.0`
   - With Priors `Output speed` (`tps`) → `clamp(4.0 + (tps / 200) × 6.0, 4.0, 10.0)`

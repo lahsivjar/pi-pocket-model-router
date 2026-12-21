@@ -318,7 +318,7 @@ function costScoreFromSignals(isLocal: boolean, cost?: { readonly input: number;
         return blended <= 3 ? { tier: "economy", costScore: 2 } : blended <= 8.5 ? { tier: "standard", costScore: 5 } : { tier: "flagship", costScore: blended > 14 ? 9 : 8.2 };
     }
     if (costPerTask !== undefined && costPerTask >= 0) {
-        return costPerTask === 0 ? { tier: "local", costScore: 0 } : costPerTask <= 0.01 ? { tier: "economy", costScore: 2 } : costPerTask <= 0.04 ? { tier: "standard", costScore: 5 } : { tier: "flagship", costScore: costPerTask > 0.12 ? 9 : 7.8 };
+        return costPerTask === 0 ? { tier: "local", costScore: 0 } : costPerTask <= 0.01 ? { tier: "economy", costScore: 2 } : costPerTask <= 0.065 ? { tier: "standard", costScore: 5 } : { tier: "flagship", costScore: costPerTask > 0.12 ? 9 : 7.8 };
     }
     return { tier: "standard", costScore: 6.5 };
 }
