@@ -1,6 +1,6 @@
 /**
  * Quota-aware multi-model router: dynamically discovers your configured Pi Pocket providers, tracks live quota, and recommends the best model per task using Priors (mypriors.com, MIT) benchmarks plus metadata fallback.
- * Reads ~/.pi/agent/auth.json, ~/.pi/agent/models.json, ~/.pi-pocket/provider-limits.json, and optional ~/.pi-pocket/model-router.json overrides, and writes a persistent benchmark cache inside its own data folder (~/.pi-pocket/x.model-router/benchmarks.json) only from owner page/command actions (never from read-only tools). Contacts api.anthropic.com (Anthropic OAuth), chatgpt.com (OpenAI Codex OAuth), and localhost `/health` URLs for localhost providers in models.json only when you open the router page, run a command/tool, or opt into Background quota polling (off by default). Optionally contacts mypriors.com (public zero-auth MIT benchmark API; sends uncached model IDs and optional custom `priorsIndex` handle, zero credentials) only when you opt into Use Priors benchmarks (off by default). Optional custom quota adapter extensions can plug in via Pi Pocket's `web.use` service API. Uses experimental `web.settings`, `web.setting`, `web.onSettings`, `web.use`, `pocket.status`, `pocket.settings`, `pocket.onSettings`, and `pocket.onConversation` APIs.
+ * Reads ~/.pi/agent/auth.json, ~/.pi/agent/models.json, ~/.pi-pocket/provider-limits.json, and optional ~/.pi-pocket/model-router.json overrides, and writes a persistent benchmark cache inside its own data folder (~/.pi-pocket/x.model-router/benchmarks.json) only from owner page/command actions (never from read-only tools). Contacts api.anthropic.com (Anthropic OAuth), chatgpt.com (OpenAI Codex OAuth), and localhost `/health` URLs for localhost providers in models.json only when you open the router page, run a command/tool, or opt into Background quota polling (off by default). Optionally contacts mypriors.com (public zero-auth MIT benchmark API; sends uncached model IDs and optional custom `priorsIndex` handle, zero credentials) only when you opt into Use Priors benchmarks (off by default). Optional custom quota adapter extensions can plug in via Pi Pocket's `web.use` service API. Uses experimental `host.on`, `web.settings`, `web.setting`, `web.onSettings`, `web.use`, `pocket.status`, `pocket.settings`, `pocket.onSettings`, and `pocket.onConversation` APIs.
  */
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { bool, num, obj, oneOf, opt } from "@earendil-works/pi-schema";
@@ -213,7 +213,15 @@ export default async function createModelRouter(host: Host, web: Web) {
     };
     syncTimer();
     const stopSettings = typeof web.onSettings === "function" ? web.onSettings(syncTimer) : undefined;
-    web.onDispose(() => { if (timer) clearInterval(timer); if (typeof stopSettings === "function") stopSettings(); });
+    const stopRun =
+        typeof host.on === "function"
+            ? host.on("run.started", ({ conversationId }) => web.send("session-check", { conversationId }))
+            : undefined;
+    web.onDispose(() => {
+        if (timer) clearInterval(timer);
+        if (typeof stopSettings === "function") stopSettings();
+        if (typeof stopRun === "function") stopRun();
+    });
 
     return defineExtension({ name: "model-router", tools: [recommendTool, quotaTool], sections: [section("model_router", () => STATIC_GUIDE)] });
 }

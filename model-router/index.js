@@ -64,14 +64,21 @@ export default function setup(pocket) {
 
     let latestQuota = null;
     let activeSession = null;
+    let currentConvId = null;
     let statusItem = null;
+    let lastChipKey = "";
     const listeners = new Set();
 
     const notifyActive = () => {
         for (const fn of listeners) fn(activeSession);
     };
     const refreshChip = () => {
-        if (statusItem) statusItem.update(statusChip(latestQuota, activeSession));
+        if (!statusItem) return;
+        const next = statusChip(latestQuota, activeSession);
+        const key = `${next.text}|${next.short}|${next.tone ?? ""}|${next.title ?? ""}`;
+        if (key === lastChipKey) return;
+        lastChipKey = key;
+        statusItem.update(next);
     };
 
     function Page() {
@@ -231,32 +238,55 @@ export default function setup(pocket) {
     pocket.launcher({ id: "router", label: "Model Router", detail: "Live quota & model matrix", iconPath: ICON, keywords: ["quota", "models", "matrix"], page: "router" });
 
     const cleanups = [];
+    let sessionSeq = 0;
+
+    const fetchActiveSession = (convId) => {
+        const seq = ++sessionSeq;
+        if (convId == null) {
+            activeSession = null;
+            notifyActive();
+            refreshChip();
+            return;
+        }
+        pocket.api(`session/${encodeURIComponent(String(convId))}`).then(
+            (info) => {
+                if (seq !== sessionSeq) return;
+                const changed =
+                    activeSession?.provider !== info?.provider ||
+                    activeSession?.modelId !== info?.modelId ||
+                    activeSession?.thinkingLevel !== info?.thinkingLevel;
+                activeSession = info;
+                if (changed) notifyActive();
+                refreshChip();
+            },
+            () => {
+                if (seq !== sessionSeq) return;
+                activeSession = null;
+                notifyActive();
+                refreshChip();
+            },
+        );
+    };
 
     if (typeof pocket.onConversation === "function") {
-        let reqSeq = 0;
         cleanups.push(
             pocket.onConversation((convId) => {
-                const seq = ++reqSeq;
-                if (convId == null) {
-                    activeSession = null;
-                    notifyActive();
-                    refreshChip();
-                    return;
+                currentConvId = convId;
+                fetchActiveSession(convId);
+            }),
+        );
+        // Pi Pocket has no model-changed event yet; poll lightweight local session metadata while visible.
+        const modelTimer = setInterval(() => {
+            if (currentConvId != null && document.visibilityState === "visible") {
+                fetchActiveSession(currentConvId);
+            }
+        }, 4000);
+        cleanups.push(() => clearInterval(modelTimer));
+        cleanups.push(
+            pocket.on("session-check", (ev) => {
+                if (currentConvId != null && String(ev?.conversationId) === String(currentConvId)) {
+                    fetchActiveSession(currentConvId);
                 }
-                pocket.api(`session/${encodeURIComponent(String(convId))}`).then(
-                    (info) => {
-                        if (seq !== reqSeq) return;
-                        activeSession = info;
-                        notifyActive();
-                        refreshChip();
-                    },
-                    () => {
-                        if (seq !== reqSeq) return;
-                        activeSession = null;
-                        notifyActive();
-                        refreshChip();
-                    },
-                );
             }),
         );
     }
